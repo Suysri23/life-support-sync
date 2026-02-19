@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Life Support Sync — Mars Colony</title>
+
+  <!-- Google Fonts: Orbitron (display) + Share Tech Mono (data readouts) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;900&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
+
+  <!-- Socket.io client -->
+  <script src="/socket.io/socket.io.js"></script>
+
+  <!-- TensorFlow.js + MoveNet pose detector -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.10.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/pose-detection@2.1.3/dist/pose-detection.js"></script>
+
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<!-- ═══════════════════════════════════════════════════════════ LOBBY SCREEN -->
+<div id="lobby-screen" class="screen active">
+  <div class="lobby-bg">
+    <div class="stars"></div>
+    <div class="mars-glow"></div>
+  </div>
+  <div class="lobby-content">
+    <div class="title-block">
+      <div class="subtitle">MARS COLONY ALPHA-7</div>
+      <h1 class="game-title">LIFE SUPPORT<br/><span>SYNC</span></h1>
+      <p class="tagline">Two operators. One failing colony. No margin for error.</p>
+    </div>
+
+    <div class="lobby-panels">
+      <!-- Create room -->
+      <div class="lobby-panel">
+        <div class="panel-label">OPERATOR 1</div>
+        <p>Create a mission and share your room code with your partner.</p>
+        <button id="btn-create" class="btn btn-primary">INITIALIZE MISSION</button>
+        <div id="room-code-display" class="room-code-display hidden">
+          <div class="rc-label">MISSION CODE</div>
+          <div id="room-code-text" class="rc-code">—</div>
+          <div class="rc-hint">Share this with Operator 2</div>
+          <div id="waiting-dot" class="waiting-dot">Awaiting Operator 2<span>...</span></div>
+        </div>
+      </div>
+
+      <div class="lobby-divider">OR</div>
+
+      <!-- Join room -->
+      <div class="lobby-panel">
+        <div class="panel-label">OPERATOR 2</div>
+        <p>Enter the mission code provided by Operator 1.</p>
+        <input id="join-code-input" class="code-input" type="text" maxlength="5" placeholder="ENTER CODE" />
+        <button id="btn-join" class="btn btn-secondary">JOIN MISSION</button>
+        <div id="join-error" class="error-msg hidden"></div>
+      </div>
+    </div>
+
+    <div class="controls-hint">
+      <div class="controls-hint-title">CONTROLS OVERVIEW</div>
+      <div class="controls-grid">
+        <div class="ctrl-col">
+          <div class="ctrl-role">🔬 BIO SYSTEMS (P1)</div>
+          <div class="ctrl-item">↑ Both arms up → Oxygen</div>
+          <div class="ctrl-item">↓ Squat → Water/Food</div>
+          <div class="ctrl-item">← → Lean → Food Balance</div>
+        </div>
+        <div class="ctrl-col">
+          <div class="ctrl-role">🛸 SPACE SYSTEMS (P2)</div>
+          <div class="ctrl-item">↕ Step fwd/back → Pressure</div>
+          <div class="ctrl-item">⭕ Arm circles → Temperature</div>
+          <div class="ctrl-item">🙌 Hands up → Radiation Shield</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ GAME SCREEN -->
+<div id="game-screen" class="screen">
+
+  <!-- TOP BAR -->
+  <header class="top-bar">
+    <div class="top-left">
+      <div class="colony-label">COLONY ALPHA-7</div>
+      <div id="stability-display" class="stability-display">
+        STABILITY <span id="stability-val">100</span>%
+      </div>
+    </div>
+    <div class="top-center">
+      <div class="timer-label">T-MINUS</div>
+      <div id="timer-display" class="timer-display">3:00</div>
+    </div>
+    <div class="top-right">
+      <div id="role-badge" class="role-badge">—</div>
+      <div id="conn-status" class="conn-status">CONNECTING</div>
+    </div>
+  </header>
+
+  <!-- MAIN LAYOUT -->
+  <main class="game-layout">
+
+    <!-- LEFT: Player 1 cam panel -->
+    <aside class="cam-panel cam-panel--left" id="p1-panel">
+      <div class="cam-panel-header">
+        <span class="cam-role">🔬 BIO SYSTEMS</span>
+        <span class="cam-player" id="p1-label">OPERATOR 1</span>
+      </div>
+      <div class="cam-container" id="p1-cam-container">
+        <video id="video-p1" class="cam-video" autoplay muted playsinline></video>
+        <canvas id="canvas-p1" class="cam-canvas"></canvas>
+        <div class="cam-no-feed" id="p1-no-feed">
+          <div class="no-feed-icon">📷</div>
+          <div>Camera unavailable</div>
+        </div>
+      </div>
+      <div class="gesture-panel" id="p1-gesture">
+        <div class="gesture-label">DETECTED ACTION</div>
+        <div class="gesture-value" id="p1-action">—</div>
+      </div>
+    </aside>
+
+    <!-- CENTER: System panels -->
+    <section class="center-panel">
+      <div class="systems-title">LIFE SUPPORT SYSTEMS</div>
+
+      <div class="param-bars" id="param-bars">
+        <!-- Generated by JS -->
+      </div>
+
+      <div class="alert-banner hidden" id="alert-banner">
+        ⚠ CRITICAL SYSTEM FAILURE IMMINENT
+      </div>
+    </section>
+
+    <!-- RIGHT: Player 2 cam panel -->
+    <aside class="cam-panel cam-panel--right" id="p2-panel">
+      <div class="cam-panel-header">
+        <span class="cam-role">🛸 SPACE SYSTEMS</span>
+        <span class="cam-player" id="p2-label">OPERATOR 2</span>
+      </div>
+      <div class="cam-container" id="p2-cam-container">
+        <video id="video-p2" class="cam-video" autoplay muted playsinline></video>
+        <canvas id="canvas-p2" class="cam-canvas"></canvas>
+        <div class="cam-no-feed" id="p2-no-feed">
+          <div class="no-feed-icon">📷</div>
+          <div>Waiting for Operator 2</div>
+        </div>
+      </div>
+      <div class="gesture-panel" id="p2-gesture">
+        <div class="gesture-label">DETECTED ACTION</div>
+        <div class="gesture-value" id="p2-action">—</div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Loading overlay -->
+  <div id="loading-overlay" class="loading-overlay">
+    <div class="loading-spinner"></div>
+    <div id="loading-text" class="loading-text">INITIALIZING POSE DETECTOR...</div>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════════ END SCREEN -->
+<div id="end-screen" class="screen">
+  <div class="end-bg"></div>
+  <div class="end-content">
+    <div id="end-status" class="end-status">—</div>
+    <h2 id="end-title" class="end-title">—</h2>
+
+    <div class="end-stats">
+      <div class="end-stat">
+        <div class="end-stat-label">SURVIVAL TIME</div>
+        <div class="end-stat-value" id="end-time">0:00</div>
+      </div>
+      <div class="end-stat">
+        <div class="end-stat-label">STABILITY SCORE</div>
+        <div class="end-stat-value" id="end-score">0%</div>
+      </div>
+      <div class="end-stat">
+        <div class="end-stat-label">PERFORMANCE GRADE</div>
+        <div class="end-stat-value end-grade" id="end-grade">—</div>
+      </div>
+    </div>
+
+    <button id="btn-restart" class="btn btn-primary">RESTART MISSION</button>
+    <button id="btn-lobby" class="btn btn-ghost">RETURN TO LOBBY</button>
+  </div>
+</div>
+
+<script src="js/game.js"></script>
+</body>
+</html>
